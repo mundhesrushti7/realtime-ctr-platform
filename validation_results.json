@@ -1,0 +1,193 @@
+{
+  "validation_timestamp": "2026-12-30T10:46:55.890471Z",
+  "data_directory": "data\\raw\\synthetic",
+  "actual_row_counts": {
+    "impressions": 100000,
+    "users": 10000,
+    "ads": 5000
+  },
+  "structural_validation": {
+    "schema_impressions_valid": true,
+    "schema_users_valid": true,
+    "schema_ads_valid": true,
+    "no_missing_values": true,
+    "primary_keys_unique": true,
+    "foreign_keys_valid": true,
+    "labels_binary": true,
+    "labels_mutually_exclusive": true,
+    "timestamps_valid_integers": true,
+    "timestamps_sorted": true,
+    "all_passed": true
+  },
+  "ctr_metrics": {
+    "overall_ctr": 0.04897,
+    "overall_ci_wilson": [
+      0.047649688253903096,
+      0.05032496267843357
+    ],
+    "daily_ctr": [
+      0.04656725938920341,
+      0.051696542893725994,
+      0.04544727156345015,
+      0.04983884914707963,
+      0.04645946811919257,
+      0.05075654471219278,
+      0.051288303665772576,
+      0.049735279961495266
+    ],
+    "hourly_ctr": [
+      0.05219941348973607,
+      0.04521276595744681,
+      0.053959965187119235,
+      0.037193575655114115,
+      0.04988262910798122,
+      0.049079754601226995,
+      0.046829552065154156,
+      0.04291750055592617,
+      0.050775193798449615,
+      0.052433044134288946,
+      0.05145530145530146,
+      0.04854706803549678,
+      0.04924382146809295,
+      0.046303501945525294,
+      0.05154826958105647,
+      0.048472654106456924,
+      0.04724868753645732,
+      0.05381727158948686,
+      0.05115089514066496,
+      0.046601584085466934,
+      0.04884004884004884,
+      0.04828226555246054,
+      0.04726536124240378,
+      0.04905992949471211
+    ],
+    "target_ctr": 0.05,
+    "target_in_ci": true
+  },
+  "temporal_metrics": {
+    "has_config": true,
+    "start_expected": 1494028800,
+    "end_expected": 1494720000,
+    "start_actual": 1494028810,
+    "end_actual": 1494719979,
+    "duration_actual_seconds": 691169,
+    "within_expected_bounds": true,
+    "days_covered": 8,
+    "hours_covered": 24,
+    "daily_counts": [
+      12541,
+      12496,
+      12498,
+      12721,
+      12484,
+      12491,
+      12303,
+      12466
+    ],
+    "daily_chi2_stat": 7.267519999999999,
+    "daily_chi2_pvalue": 0.4015674284726718,
+    "hourly_counts": [
+      1705,
+      1128,
+      1149,
+      1183,
+      1704,
+      2282,
+      3438,
+      4497,
+      5160,
+      5302,
+      5772,
+      5747,
+      5422,
+      5140,
+      5490,
+      5467,
+      5143,
+      4794,
+      5083,
+      5429,
+      5733,
+      5385,
+      4443,
+      3404
+    ],
+    "hourly_chi2_stat": 12.681931328947343,
+    "hourly_chi2_pvalue": 0.9585532088455017
+  },
+  "feature_ctr_shopping": {
+    "feature_name": "shopping_level",
+    "feature_source": "user",
+    "levels": [
+      1,
+      2,
+      3
+    ],
+    "ctr": [
+      0.024955948039175512,
+      0.04606778545574202,
+      0.09117383512544804
+    ],
+    "n_impressions": [
+      24403,
+      57741,
+      17856
+    ],
+    "n_clicks": [
+      609,
+      2660,
+      1628
+    ],
+    "ci_lower": [
+      0.023072285901226872,
+      0.044387902317601834,
+      0.08703917834787034
+    ],
+    "ci_upper": [
+      0.026989147114683417,
+      0.04780806401156818,
+      0.09548436007977398
+    ]
+  },
+  "price_ctr_association": {
+    "spearman_rho": -0.09110696646532525,
+    "spearman_pvalue": 5.525982367390712e-09,
+    "correlation_undefined": false,
+    "n_ads": 4081,
+    "impression_counts_per_ad": {
+      "mean": 24.50379808870375,
+      "median": 3.0,
+      "min": 1,
+      "max": 21414,
+      "std": 392.9123817757947
+    },
+    "ads_with_few_impressions": 3443,
+    "note": "Spearman correlation computed on 4081 ads. Ad empirical CTR estimates have different precision due to varying impression counts. This is a descriptive observed association, not a causal or independently adjusted price effect. The p-value (if defined) assumes independent observations and does not account for estimation uncertainty in ad-level CTRs."
+  },
+  "concentration_metrics": {
+    "user_gini": 0.9590949084568441,
+    "user_top1pct": 0.84408,
+    "user_top5pct": 0.93558,
+    "user_top10pct": 0.95767,
+    "user_hhi": 0.17958196779999996,
+    "ad_gini": 0.8959840578289635,
+    "ad_top1pct": 0.6847,
+    "ad_top5pct": 0.82705,
+    "ad_top10pct": 0.8756,
+    "ad_hhi": 0.06323213500000001
+  },
+  "power_law_user": {
+    "alpha_hat": 1.2735744636474204,
+    "r_squared": 0.9614801788114717,
+    "n_positive": 2294,
+    "n_zero": 0,
+    "note": "OLS estimate is descriptive diagnostic only"
+  },
+  "power_law_ad": {
+    "alpha_hat": 1.2288698562360458,
+    "r_squared": 0.9848257140828147,
+    "n_positive": 4081,
+    "n_zero": 0,
+    "note": "OLS estimate is descriptive diagnostic only"
+  }
+}
