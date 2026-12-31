@@ -1,9 +1,9 @@
 # Level 2 — Feature Engineering Contracts (Stage 2.0)
 
 This document defines the Stage 2.0 contracts: feature schema, time utilities,
-and chronological splits. It also documents the Stage 2.1 static features.
-Hourly features, real-time features, the unified builder, and the temporal
-generator are implemented in later stages.
+and chronological splits. It also documents the Stage 2.1 static features and
+the Stage 2.2 hourly features. Real-time features, the unified builder, and the
+temporal generator are implemented in later stages.
 
 ## 1. Feature schema contract
 
@@ -143,3 +143,75 @@ Behavior:
 - UTC time features use the Stage 2.0 time utilities.
 - Output dtypes match `schema.py`: `int64` for profile and ad metadata fields,
   `float64` for price fields, and `int8` for time and missing-indicator fields.
+
+## 5. Stage 2.2 hourly feature implementation
+
+`src/ctr_platform/features/hourly.py` provides:
+- `HOURLY_FEATURE_COLUMNS`: the 12 Group B feature names in schema order.
+- `build_hourly_features(impressions, users, ads)`: returns the 12 hourly
+  features for every input impression.
+
+### Bucket and window formulas
+
+For each impression timestamp `t`, define the current hour bucket:
+
+- `B(t) = floor(t / 3600) * 3600`
+- 1-hour window: `[B(t) - 3600, B(t))`
+- 24-hour window: `[B(t) - 86400, B(t))`
+
+Both windows are half-open: the start boundary is included, and the end
+boundary `B(t)` is excluded. The 24-hour window therefore includes the event at
+`B(t) - 86400` and excludes the event at `B(t)`.
+
+### Current-hour exclusion and cutoff lag
+
+The builder uses only impressions with timestamp strictly less than `B(t)`.
+Events in the current hour, including the current impression, other rows in
+the same hour, and events with the same timestamp, never contribute to any
+feature for a row in that hour. All rows in one hour share one snapshot built
+from completed earlier hours. This prevents same-hour leakage and makes every
+row in a bucket independent of row order and of other rows in the same bucket.
+
+The hourly cutoff lag is `t - B(t)`. It is always from `0` to less than `3600`
+seconds. The oldest event in the 1-hour window can be almost `7200` seconds
+before `t`. The oldest event in the 24-hour window can be almost `90000` seconds
+before `t`. For example, when `t` is one second before the end of an hour, an
+event near the start of the previous hour is nearly two hours old.
+
+### Inputs and lookup behavior
+
+- `impressions` needs `userid`, `adgroup_id`, and `timestamp`. Click labels and
+  other columns are ignored.
+- `users` needs a unique, non-null `userid` key. Hourly features use the
+  impression-level `userid` directly, so a user missing from the profile table
+  still keeps their impression history.
+- `ads` needs a unique, non-null `adgroup_id` key and `cate_id`. Missing ad
+  metadata or a null `cate_id` uses the Stage 2.1 sentinel `-1` as the category
+  key, so category counts stay consistent with `ad_cate_id = -1`.
+- Null or duplicate lookup keys raise `ValueError` before the merge. Lookup
+  keys are checked for nulls first, then duplicates.
+- Null impression `userid` or `adgroup_id` keys do not match any entity history
+  and do not add to entity histories. Such rows use count defaults `0` and
+  recency default `null`. Category still uses the `-1` lookup fallback.
+
+### Features and defaults
+
+- `{entity}_imp_hourly_{1h,24h}` counts impressions for `userid`,
+  `adgroup_id`, and `cate_id` in each window.
+- `ad_unique_users_hourly_{1h,24h}` counts distinct non-null `userid` values
+  per ad in each window.
+- `user_unique_ads_hourly_{1h,24h}` counts distinct non-null `adgroup_id`
+  values per user in each window.
+- `user_seconds_since_last_hourly` is `B(t)` minus the latest prior user
+  impression timestamp with timestamp `< B(t)`. `ad_seconds_since_last_hourly`
+  uses the same rule for the ad. These recency features are not limited to the
+  24-hour window. They are `null` when no prior event exists.
+- Count and unique-count defaults are `0` (`int64`). Recency defaults are
+  `null` (`float64`).
+
+### Output and determinism
+
+The function preserves input row count, row order, and index. It does not
+mutate the input frames. It is deterministic, rejects invalid timestamps, and
+never uses click labels or other click-derived information. Output dtypes
+match `schema.py`.

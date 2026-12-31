@@ -1,5 +1,9 @@
 """Feature engineering and transformation modules."""
 
+from ctr_platform.features.hourly import (
+    HOURLY_FEATURE_COLUMNS,
+    build_hourly_features,
+)
 from ctr_platform.features.schema import (
     EXPECTED_GROUP_COUNTS,
     EXPECTED_TOTAL_FEATURES,
@@ -56,6 +60,7 @@ __all__ = [
     "GROUP_A",
     "GROUP_B",
     "GROUP_C",
+    "HOURLY_FEATURE_COLUMNS",
     "HOURLY_WINDOWS",
     "HOUR_SECONDS",
     "REALTIME_WINDOWS",
@@ -69,6 +74,7 @@ __all__ = [
     "SplitSpec",
     "assign_split",
     "assign_splits",
+    "build_hourly_features",
     "build_static_features",
     "day_of_week_utc",
     "feature_names",
