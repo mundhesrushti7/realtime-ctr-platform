@@ -2,8 +2,8 @@
 
 This document defines the Stage 2.0 contracts: feature schema, time utilities,
 and chronological splits. This document also documents the Stage 2.1 static
-features, Stage 2.2 hourly features, and Stage 2.3 real-time features. The
-unified builder and temporal generator are implemented in later stages.
+features, Stage 2.2 hourly features, Stage 2.3 real-time features, and the
+Stage 2.4 unified feature builder. The temporal generator remains future work.
 
 ## 1. Feature schema contract
 
@@ -299,3 +299,96 @@ events uses deques. The main costs are sorting the timestamps `O(N log N)` and
 linear work per event `O(N)` over the four fixed windows. Memory is `O(N)` in
 the worst case. The implementation avoids rescanning the full history for each
 impression.
+
+## 7. Stage 2.4 unified feature builder
+
+`src/ctr_platform/features/builder.py` provides:
+- `ALL_FEATURE_COLUMNS`: all 65 feature names in `feature_names()` order.
+- `build_all_features(impressions, users, ads)`: returns all 65 Level 2
+  features for every input impression.
+
+### Inputs
+
+`build_all_features` takes the same three inputs as each individual builder:
+- `impressions`: impression rows with `userid`, `adgroup_id`, and `timestamp`.
+  Click labels and other columns are ignored.
+- `users`: user profile lookup keyed by unique, non-null `userid`.
+- `ads`: ad metadata lookup keyed by unique, non-null `adgroup_id`.
+
+### Orchestration order
+
+The unified builder does not compute features. It calls the existing builders
+with the original input frames in this order:
+1. `build_static_features(impressions, users, ads)` — Group A, 19 columns.
+2. `build_hourly_features(impressions, users, ads)` — Group B, 12 columns.
+3. `build_realtime_features(impressions, users, ads)` — Group C, 34 columns.
+
+### Output contract
+
+The result is one DataFrame with exactly 65 columns and one row per input
+impression:
+- Exactly 65 columns with unique names.
+- Columns in exact `feature_names()` order: Group A (19), then Group B
+  (12), then Group C (34).
+- Every column has its schema-defined dtype from `feature_spec(name).dtype`.
+- Input row count, row order, and index are preserved. This includes
+  non-default, unsorted, and duplicate index labels, and unsorted timestamps.
+- Empty input returns zero rows with all 65 typed columns.
+
+### Builder contract checks
+
+Before combination, each builder output is checked for:
+- row count equal to the input impression count,
+- index equal to `impressions.index`,
+- columns equal to the matching schema group in exact order,
+- each column dtype equal to `feature_spec(name).dtype`.
+
+An output contract violation raises `RuntimeError`. Existing `ValueError` and
+`TypeError` input-validation errors from the builders propagate unchanged.
+The unified builder adds no extra input validation. It intentionally performs defensive output-contract checks on each builder output and on the combined frame.
+
+### Positional combination
+
+The three verified outputs are combined by column arrays with the original
+`impressions.index`, not by pandas index alignment. Index alignment raises on
+duplicate labels and can reorder rows when the index is unsorted. Positional
+combination keeps one row per impression in input order. Unexpected columns,
+duplicates, renames, or reordering are never hidden; they fail the contract
+check.
+
+### Inherited guarantees
+
+All existing point-in-time guarantees carry over unchanged:
+- Hourly windows `[B(t) - 3600, B(t))` and `[B(t) - 86400, B(t))` exclude
+  the current hour and every event at or after `B(t)`.
+- Real-time windows `[t - W, t)` for W in {10, 60, 300, 3600} exclude the
+  current event at `t` and all future events.
+- Rows that share a timestamp see the same prior state and never count each
+  other in real-time features.
+- Changing or adding future events never changes earlier rows.
+- Click labels (`clk`, `nonclk`) are never used. Adding, removing, or flipping
+  them does not change any feature.
+
+### Missing metadata behavior
+
+- A missing user profile keeps the impression row. User profile features use
+  `-1` and `user_profile_missing = 1`. Hourly and real-time user history still
+  uses the impression-level `userid`.
+- A missing ad metadata row keeps the impression row. Ad id fields, `ad_price`,
+  and `ad_log_price` use `-1`, and `ad_meta_missing = 1`.
+- A missing ad or a null `cate_id` maps to the shared category key `-1`, so
+  category counts stay consistent with `ad_cate_id = -1`.
+- Null or duplicate lookup keys raise `ValueError` before the merge.
+
+### Test coverage
+
+`tests/features/test_builder.py` covers: 65 columns, exact schema order, group
+sizes 19/12/34, row-count preservation, non-default and unsorted indexes,
+duplicate index labels, unsorted timestamps, duplicate timestamps and
+same-timestamp mutual exclusion, future-event mutation invariance,
+current-event exclusion, missing user metadata, missing ad metadata and
+unknown category behavior, empty input, agreement with the three individual
+builders, builder call order with the original inputs, click-label invariance,
+no input mutation, deterministic repeated calls, invalid input error
+propagation, and `RuntimeError` on builder contract violations. All tests use
+full lookup fixtures with every column required by the static builder.
