@@ -1,9 +1,9 @@
 # Level 2 — Feature Engineering Contracts (Stage 2.0)
 
 This document defines the Stage 2.0 contracts: feature schema, time utilities,
-and chronological splits. It also documents the Stage 2.1 static features and
-the Stage 2.2 hourly features. Real-time features, the unified builder, and the
-temporal generator are implemented in later stages.
+and chronological splits. This document also documents the Stage 2.1 static
+features, Stage 2.2 hourly features, and Stage 2.3 real-time features. The
+unified builder and temporal generator are implemented in later stages.
 
 ## 1. Feature schema contract
 
@@ -215,3 +215,87 @@ The function preserves input row count, row order, and index. It does not
 mutate the input frames. It is deterministic, rejects invalid timestamps, and
 never uses click labels or other click-derived information. Output dtypes
 match `schema.py`.
+
+## 6. Stage 2.3 real-time feature implementation
+
+`src/ctr_platform/features/realtime.py` provides:
+- `REALTIME_FEATURE_COLUMNS`: the 34 Group C feature names in schema order.
+- `build_realtime_features(impressions, users, ads)`: returns the 34 real-time
+  features for every input impression.
+
+### Windows and interval semantics
+
+The four rolling windows have widths `W ∈ {10, 60, 300, 3600}` seconds.
+For an impression at timestamp `t`, a window of width `W` covers the
+half-open interval `[t - W, t)`.
+
+- An event at exactly `t - W` is included.
+- An event before `t - W` is excluded.
+- The current event at `t` is excluded.
+- All events with timestamp greater than `t` are excluded.
+
+### Timestamp-group processing
+
+Rows are grouped by their exact timestamp and processed in ascending timestamp
+order. For each timestamp group `t`:
+
+1. Expire events that are older than `t - W` from each window state.
+2. Calculate features for every row at `t` from the same prior state.
+3. After all rows at `t` are calculated, add the whole timestamp group to
+   history.
+
+This makes all rows at one timestamp see the same prior state. Current
+impressions never influence their own features, and same-timestamp impressions
+never influence one another. Unsorted input is handled internally without
+changing the output row order or index.
+
+### Feature definitions
+
+- `{entity}_imp_rt_{W}` counts impression events for the `user`, `ad`, or
+  `cate` entity in `[t - W, t)`. The keys are `userid`, `adgroup_id`, and
+  `cate_id`.
+- `{entity}_imp_rate_rt_{W}` is the matching count divided by `W` in seconds.
+  Its unit is events per second.
+- `ad_unique_users_rt_{W}` counts distinct non-null `userid` values exposed to
+  the ad in `[t - W, t)`. Repeated exposures by the same user to the same ad
+  count once.
+- `user_unique_ads_rt_{W}` counts distinct non-null `adgroup_id` values seen
+  by the user in `[t - W, t)`. Repeated exposures to the same ad count once.
+- `user_seconds_since_last_impression` is `t` minus the latest prior user
+  impression timestamp with timestamp `< t`. `ad_seconds_since_last_impression`
+  uses the same rule for the ad. Recency uses all prior history, not only the
+  3600-second window. It is `null` when no prior event exists.
+
+### Missing metadata and keys
+
+- `impressions` needs `userid`, `adgroup_id`, and `timestamp`. Click labels
+  and other columns are ignored.
+- `users` needs a unique, non-null `userid` key. Real-time features use the
+  impression-level `userid` directly, so a user missing from the profile table
+  still keeps their impression history.
+- `ads` needs a unique, non-null `adgroup_id` key and `cate_id`. Missing ad
+  metadata or a null `cate_id` uses the sentinel `-1` as the category key.
+  All missing categories share this one unknown-category bucket.
+- Null or duplicate lookup keys raise `ValueError` before the merge. Lookup
+  keys are checked for nulls first, then duplicates.
+- Null impression `userid` or `adgroup_id` keys do not match or contribute to
+  keyed history. Such rows use count defaults `0` and recency default `null`
+  for the null key. Unique counts exclude null keys.
+
+### Output, defaults, and determinism
+
+The function preserves input row count, row order, and index. It handles empty
+input and unsorted input. It does not mutate the input frames. It is
+deterministic and rejects invalid timestamps. Output columns are exactly the
+34 Group C columns in schema order, with dtypes and defaults from `schema.py`.
+Counts, rates, and unique counts use only impression exposure events. No
+click label or other click-derived information is used in any feature.
+
+### Complexity and performance
+
+The builder groups rows by timestamp and processes each timestamp once. Each
+event enters and leaves each of the four window states once. Expiring old
+events uses deques. The main costs are sorting the timestamps `O(N log N)` and
+linear work per event `O(N)` over the four fixed windows. Memory is `O(N)` in
+the worst case. The implementation avoids rescanning the full history for each
+impression.

@@ -4,6 +4,10 @@ from ctr_platform.features.hourly import (
     HOURLY_FEATURE_COLUMNS,
     build_hourly_features,
 )
+from ctr_platform.features.realtime import (
+    REALTIME_FEATURE_COLUMNS,
+    build_realtime_features,
+)
 from ctr_platform.features.schema import (
     EXPECTED_GROUP_COUNTS,
     EXPECTED_TOTAL_FEATURES,
@@ -63,6 +67,7 @@ __all__ = [
     "HOURLY_FEATURE_COLUMNS",
     "HOURLY_WINDOWS",
     "HOUR_SECONDS",
+    "REALTIME_FEATURE_COLUMNS",
     "REALTIME_WINDOWS",
     "SPLITS",
     "SPLIT_BY_NAME",
@@ -75,6 +80,7 @@ __all__ = [
     "assign_split",
     "assign_splits",
     "build_hourly_features",
+    "build_realtime_features",
     "build_static_features",
     "day_of_week_utc",
     "feature_names",
