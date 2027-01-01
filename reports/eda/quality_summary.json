@@ -1,0 +1,301 @@
+{
+  "dataset_dir": "data\\raw\\synthetic",
+  "tables": {
+    "raw_sample.csv": {
+      "n_rows": 100000,
+      "columns": [
+        "userid",
+        "timestamp",
+        "adgroup_id",
+        "clk",
+        "nonclk"
+      ],
+      "dtypes": {
+        "userid": "int64",
+        "timestamp": "int64",
+        "adgroup_id": "int64",
+        "clk": "int64",
+        "nonclk": "int64"
+      },
+      "missing": {
+        "userid": 0,
+        "timestamp": 0,
+        "adgroup_id": 0,
+        "clk": 0,
+        "nonclk": 0
+      },
+      "missing_total": 0,
+      "schema_valid": true
+    },
+    "user_profile.csv": {
+      "n_rows": 10000,
+      "columns": [
+        "userid",
+        "cms_segid",
+        "cms_group_id",
+        "final_gender_code",
+        "age_level",
+        "pvalue_level",
+        "shopping_level",
+        "occupation",
+        "new_user_class_level"
+      ],
+      "dtypes": {
+        "userid": "int64",
+        "cms_segid": "int64",
+        "cms_group_id": "int64",
+        "final_gender_code": "int64",
+        "age_level": "int64",
+        "pvalue_level": "int64",
+        "shopping_level": "int64",
+        "occupation": "int64",
+        "new_user_class_level": "int64"
+      },
+      "missing": {
+        "userid": 0,
+        "cms_segid": 0,
+        "cms_group_id": 0,
+        "final_gender_code": 0,
+        "age_level": 0,
+        "pvalue_level": 0,
+        "shopping_level": 0,
+        "occupation": 0,
+        "new_user_class_level": 0
+      },
+      "missing_total": 0,
+      "schema_valid": true
+    },
+    "ad_feature.csv": {
+      "n_rows": 5000,
+      "columns": [
+        "adgroup_id",
+        "cate_id",
+        "campaign_id",
+        "customer",
+        "brand",
+        "price"
+      ],
+      "dtypes": {
+        "adgroup_id": "int64",
+        "cate_id": "int64",
+        "campaign_id": "int64",
+        "customer": "int64",
+        "brand": "int64",
+        "price": "int64"
+      },
+      "missing": {
+        "adgroup_id": 0,
+        "cate_id": 0,
+        "campaign_id": 0,
+        "customer": 0,
+        "brand": 0,
+        "price": 0
+      },
+      "missing_total": 0,
+      "schema_valid": true
+    }
+  },
+  "structural_checks": {
+    "schema_impressions_valid": true,
+    "schema_users_valid": true,
+    "schema_ads_valid": true,
+    "no_missing_values": true,
+    "primary_keys_unique": true,
+    "foreign_keys_valid": true,
+    "labels_binary": true,
+    "labels_mutually_exclusive": true,
+    "timestamps_valid_integers": true,
+    "timestamps_sorted": true
+  },
+  "duplicates": {
+    "impressions": {
+      "full_row_duplicates": {
+        "count": 77,
+        "ratio": 0.00077,
+        "examples": [
+          {
+            "userid": 1,
+            "timestamp": 1494056323,
+            "adgroup_id": 1,
+            "clk": 0,
+            "nonclk": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494061159,
+            "adgroup_id": 2,
+            "clk": 0,
+            "nonclk": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494090764,
+            "adgroup_id": 1,
+            "clk": 0,
+            "nonclk": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494091653,
+            "adgroup_id": 1,
+            "clk": 0,
+            "nonclk": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494101741,
+            "adgroup_id": 1,
+            "clk": 0,
+            "nonclk": 1
+          }
+        ]
+      },
+      "duplicate_impression_keys": {
+        "count": 86,
+        "ratio": 0.00086,
+        "examples": [
+          {
+            "userid": 1,
+            "timestamp": 1494056323,
+            "adgroup_id": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494061159,
+            "adgroup_id": 2
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494090764,
+            "adgroup_id": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494091653,
+            "adgroup_id": 1
+          },
+          {
+            "userid": 1,
+            "timestamp": 1494101741,
+            "adgroup_id": 1
+          }
+        ],
+        "key": [
+          "userid",
+          "timestamp",
+          "adgroup_id"
+        ]
+      }
+    },
+    "users": {
+      "full_row_duplicates": {
+        "count": 0,
+        "ratio": 0.0,
+        "examples": []
+      },
+      "duplicate_primary_keys": {
+        "count": 0,
+        "ratio": 0.0,
+        "examples": [],
+        "key": [
+          "userid"
+        ]
+      }
+    },
+    "ads": {
+      "full_row_duplicates": {
+        "count": 0,
+        "ratio": 0.0,
+        "examples": []
+      },
+      "duplicate_primary_keys": {
+        "count": 0,
+        "ratio": 0.0,
+        "examples": [],
+        "key": [
+          "adgroup_id"
+        ]
+      }
+    }
+  },
+  "timestamps": {
+    "timestamps_non_empty": true,
+    "timestamps_valid_integers": true,
+    "timestamps_sorted": true,
+    "has_config": false,
+    "start_expected": null,
+    "end_expected": null,
+    "start_actual": 1494028810,
+    "end_actual": 1494719979,
+    "duration_actual_seconds": 691169,
+    "within_expected_bounds": null,
+    "min": 1494028810,
+    "max": 1494719979,
+    "min_utc": "2017-05-06T00:00:10+00:00",
+    "max_utc": "2017-05-13T23:59:39+00:00",
+    "span_days": 7.999641203703704
+  },
+  "referential_integrity": {
+    "orphan_userids": {
+      "count": 0,
+      "examples": []
+    },
+    "orphan_adgroup_ids": {
+      "count": 0,
+      "examples": []
+    },
+    "users_in_impressions": 2294,
+    "ads_in_impressions": 4081,
+    "users_without_impressions": 7706,
+    "ads_without_impressions": 919
+  },
+  "labels": {
+    "n_impressions": 100000,
+    "n_clicks": 4897,
+    "ctr": 0.04897,
+    "ctr_ci_wilson": [
+      0.047649688253903096,
+      0.05032496267843357
+    ],
+    "clk_values": [
+      0,
+      1
+    ],
+    "nonclk_values": [
+      0,
+      1
+    ],
+    "invalid_clk_rows": 0,
+    "invalid_nonclk_rows": 0,
+    "not_exclusive_rows": 0,
+    "binary_valid": true,
+    "mutually_exclusive": true
+  },
+  "skipped_sections": {},
+  "checks": {
+    "schema_impressions_valid": true,
+    "schema_users_valid": true,
+    "schema_ads_valid": true,
+    "no_missing_values": true,
+    "primary_keys_unique": true,
+    "foreign_keys_valid": true,
+    "labels_binary": true,
+    "labels_mutually_exclusive": true,
+    "timestamps_valid_integers": true,
+    "timestamps_sorted": true,
+    "users_no_duplicate_primary_keys": true,
+    "users_no_full_row_duplicates": true,
+    "ads_no_duplicate_primary_keys": true,
+    "ads_no_full_row_duplicates": true,
+    "referential_orphan_userids_zero": true,
+    "referential_orphan_adgroup_ids_zero": true,
+    "labels_binary_valid": true,
+    "labels_mutually_exclusive_valid": true
+  },
+  "diagnostic_checks": {
+    "impressions_have_duplicate_keys": true,
+    "impressions_have_full_row_duplicates": true
+  },
+  "diagnostic_note": "Impression-level full-row duplicates and duplicate (userid, timestamp, adgroup_id) keys are permitted by the dataset specification (docs/synthetic-dataset-specification.md, Section 3.1). They are informational diagnostics only and do not affect all_checks_passed.",
+  "all_checks_passed": true
+}
