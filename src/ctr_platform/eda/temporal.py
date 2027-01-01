@@ -1,8 +1,9 @@
 """Temporal pattern helpers for Stage 3 EDA.
 
-This module provides timestamp classification and timestamp quality summarization
-for the loaded dataset. It does not analyze temporal patterns, activity
-buckets, or split coverage. Those topics stay in later increments of Step 3.4.
+This module provides timestamp classification, timestamp quality summarization,
+and timestamp-based time-bucket summaries for the loaded dataset. It does not
+analyze CTR, labels, inter-event gaps, split coverage, generator distributions,
+report assembly, or CLI behavior.
 """
 
 from __future__ import annotations
@@ -13,7 +14,20 @@ from typing import Any
 
 import pandas as pd
 
+from ctr_platform.features.time_utils import hour_of_day_utc
+
 MAX_TIMESTAMP = 253402300799  # 9999-12-31 23:59:59 UTC
+MAX_HOURLY_BUCKETS = 8784
+
+WEEKDAY_NAMES = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
 
 
 def _to_native(value: Any) -> Any:
@@ -75,6 +89,17 @@ def _classify_timestamps(
     return valid_mask, missing_mask, invalid_mask
 
 
+def _eligible_timestamps(timestamps: pd.Series) -> list[int]:
+    """Return valid, in-range timestamps as native integers."""
+    valid_mask, _missing_mask, _invalid_mask = _classify_timestamps(timestamps)
+    return [int(value) for value in timestamps[valid_mask].tolist()]
+
+
+def _utc_datetime(timestamp: int) -> datetime:
+    """Return a UTC datetime without using platform timestamp conversion."""
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=timestamp)
+
+
 def summarize_timestamps(timestamps: pd.Series) -> dict[str, Any]:
     """Summarize timestamp range, quality, and basic integrity.
 
@@ -133,4 +158,177 @@ def summarize_timestamps(timestamps: pd.Series) -> dict[str, Any]:
         "span_days": span_days,
         "n_unique": n_unique,
         "timestamps_sorted": timestamps_sorted,
+    }
+
+
+def summarize_hour_of_day(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize impression counts by UTC hour of day.
+
+    Only valid, in-range timestamps are included. All 24 hours are reported,
+    including hours with zero impressions.
+    """
+    eligible = _eligible_timestamps(timestamps)
+    counts = [0] * 24
+    for timestamp in eligible:
+        counts[hour_of_day_utc(timestamp)] += 1
+
+    return {
+        "n_eligible": len(eligible),
+        "buckets": [{"hour": hour, "count": counts[hour]} for hour in range(24)],
+    }
+
+
+def summarize_calendar_days(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize impression counts by UTC calendar date.
+
+    Only valid, in-range timestamps are included. One bucket is reported for
+    every UTC date from the first eligible date through the last eligible
+    date, including dates with zero impressions.
+    """
+    eligible = _eligible_timestamps(timestamps)
+    if not eligible:
+        return {
+            "n_eligible": 0,
+            "start_date": None,
+            "end_date": None,
+            "buckets": [],
+        }
+
+    first_timestamp = min(eligible)
+    last_timestamp = max(eligible)
+    first_date = _utc_datetime(first_timestamp).date()
+    last_date = _utc_datetime(last_timestamp).date()
+
+    date_counts: dict[datetime.date, int] = {}
+    for timestamp in eligible:
+        date = _utc_datetime(timestamp).date()
+        date_counts[date] = date_counts.get(date, 0) + 1
+
+    buckets: list[dict[str, Any]] = []
+    day_index = 0
+    current_date = first_date
+    while current_date <= last_date:
+        weekday = current_date.weekday()
+        buckets.append(
+            {
+                "date": current_date.isoformat(),
+                "day_index": day_index,
+                "weekday": weekday,
+                "weekday_name": WEEKDAY_NAMES[weekday],
+                "is_weekend": bool(weekday >= 5),
+                "count": date_counts.get(current_date, 0),
+            }
+        )
+        current_date = current_date + timedelta(days=1)
+        day_index += 1
+
+    return {
+        "n_eligible": len(eligible),
+        "start_date": first_date.isoformat(),
+        "end_date": last_date.isoformat(),
+        "buckets": buckets,
+    }
+
+
+def summarize_day_of_week(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize impression counts by UTC day of week.
+
+    Only valid, in-range timestamps are included. Monday is 0 and Sunday is 6.
+    All seven days are reported, including days with zero impressions.
+    """
+    eligible = _eligible_timestamps(timestamps)
+    counts = [0] * 7
+    for timestamp in eligible:
+        counts[_utc_datetime(timestamp).weekday()] += 1
+
+    return {
+        "n_eligible": len(eligible),
+        "buckets": [{"weekday": weekday, "count": counts[weekday]} for weekday in range(7)],
+    }
+
+
+def summarize_weekend(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize impression counts by weekday and weekend.
+
+    Only valid, in-range timestamps are included. Both buckets are reported,
+    including a bucket with zero impressions.
+    """
+    eligible = _eligible_timestamps(timestamps)
+    weekday_count = 0
+    weekend_count = 0
+    for timestamp in eligible:
+        if _utc_datetime(timestamp).weekday() >= 5:
+            weekend_count += 1
+        else:
+            weekday_count += 1
+
+    return {
+        "n_eligible": len(eligible),
+        "weekday": weekday_count,
+        "weekend": weekend_count,
+        "buckets": [
+            {"bucket": "weekday", "count": weekday_count},
+            {"bucket": "weekend", "count": weekend_count},
+        ],
+    }
+
+
+def summarize_hourly_series(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize impressions by contiguous UTC clock hours.
+
+    Only valid, in-range timestamps are included. One bucket is reported for
+    every UTC clock hour from the first eligible timestamp's hour through the
+    last eligible timestamp's hour, including empty hours. The required bucket
+    count is checked before any oversized result is allocated.
+    """
+    eligible = _eligible_timestamps(timestamps)
+    if not eligible:
+        return {
+            "n_eligible": 0,
+            "start_timestamp": None,
+            "end_timestamp": None,
+            "n_buckets": 0,
+            "skipped": True,
+            "reason": "No eligible timestamps to aggregate.",
+            "buckets": [],
+        }
+
+    first_timestamp = min(eligible)
+    last_timestamp = max(eligible)
+    first_hour = (first_timestamp // 3600) * 3600
+    last_hour = (last_timestamp // 3600) * 3600
+    n_buckets = (last_hour - first_hour) // 3600 + 1
+
+    if n_buckets > MAX_HOURLY_BUCKETS:
+        return {
+            "n_eligible": len(eligible),
+            "start_timestamp": first_hour,
+            "end_timestamp": last_hour,
+            "n_buckets": n_buckets,
+            "skipped": True,
+            "reason": (
+                f"Required hourly buckets ({n_buckets}) exceed "
+                f"MAX_HOURLY_BUCKETS ({MAX_HOURLY_BUCKETS})."
+            ),
+            "buckets": [],
+        }
+
+    counts: dict[int, int] = {}
+    for timestamp in eligible:
+        hour = (timestamp // 3600) * 3600
+        counts[hour] = counts.get(hour, 0) + 1
+
+    buckets = [
+        {"timestamp": hour, "count": counts.get(hour, 0)}
+        for hour in range(first_hour, last_hour + 1, 3600)
+    ]
+
+    return {
+        "n_eligible": len(eligible),
+        "start_timestamp": first_hour,
+        "end_timestamp": last_hour,
+        "n_buckets": n_buckets,
+        "skipped": False,
+        "reason": None,
+        "buckets": buckets,
     }
