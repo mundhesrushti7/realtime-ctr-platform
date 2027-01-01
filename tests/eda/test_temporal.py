@@ -14,6 +14,7 @@ from ctr_platform.eda.temporal import (
     summarize_day_of_week,
     summarize_hour_of_day,
     summarize_hourly_series,
+    summarize_inter_event_gaps,
     summarize_timestamps,
     summarize_weekend,
 )
@@ -469,6 +470,163 @@ def test_increment2_deterministic_results():
 
 
 def test_increment2_preserves_increment1_behavior():
+    timestamps = pd.Series([1494028800, None, -1, 1.5, "123", True, math.inf])
+
+    result = summarize_timestamps(timestamps)
+
+    assert result["n_total"] == 7
+    assert result["n_missing"] == 1
+    assert result["n_invalid"] == 5
+    assert result["n_valid"] == 1
+
+
+def test_summarize_inter_event_gaps_known_values():
+    timestamps = pd.Series([10, 10, 12, 15], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 4
+    assert result["n_gaps"] == 3
+    assert result["n_zero_gaps"] == 1
+    assert result["zero_gap_share"] == pytest.approx(1 / 3)
+    assert result["min_gap_seconds"] == 0
+    assert result["median_gap_seconds"] == 2.0
+    assert result["mean_gap_seconds"] == pytest.approx(5 / 3)
+    assert result["p90_gap_seconds"] == pytest.approx(2.8)
+    assert result["p95_gap_seconds"] == pytest.approx(2.9)
+    assert result["max_gap_seconds"] == 3
+
+
+def test_summarize_inter_event_gaps_unsorted_input():
+    timestamps = pd.Series([15, 10, 12], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 3
+    assert result["n_gaps"] == 2
+    assert result["min_gap_seconds"] == 2
+    assert result["max_gap_seconds"] == 3
+    assert result["mean_gap_seconds"] == pytest.approx(2.5)
+
+
+def test_summarize_inter_event_gaps_duplicate_timestamps():
+    timestamps = pd.Series([10, 10, 10], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 3
+    assert result["n_gaps"] == 2
+    assert result["n_zero_gaps"] == 2
+    assert result["zero_gap_share"] == 1.0
+    assert result["min_gap_seconds"] == 0
+    assert result["max_gap_seconds"] == 0
+    assert result["median_gap_seconds"] == 0.0
+    assert result["mean_gap_seconds"] == 0.0
+    assert result["p90_gap_seconds"] == 0.0
+    assert result["p95_gap_seconds"] == 0.0
+
+
+def test_summarize_inter_event_gaps_zero_gaps():
+    timestamps = pd.Series([10, 10, 20], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 3
+    assert result["n_gaps"] == 2
+    assert result["n_zero_gaps"] == 1
+    assert result["zero_gap_share"] == 0.5
+    assert result["min_gap_seconds"] == 0
+    assert result["max_gap_seconds"] == 10
+
+
+def test_summarize_inter_event_gaps_one_eligible_timestamp():
+    timestamps = pd.Series([10], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 1
+    assert result["n_gaps"] == 0
+    assert result["n_zero_gaps"] == 0
+    assert result["zero_gap_share"] is None
+    assert result["min_gap_seconds"] is None
+    assert result["median_gap_seconds"] is None
+    assert result["mean_gap_seconds"] is None
+    assert result["p90_gap_seconds"] is None
+    assert result["p95_gap_seconds"] is None
+    assert result["max_gap_seconds"] is None
+
+
+def test_summarize_inter_event_gaps_empty_input():
+    timestamps = pd.Series([], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 0
+    assert result["n_gaps"] == 0
+    assert result["n_zero_gaps"] == 0
+    assert result["zero_gap_share"] is None
+    assert result["min_gap_seconds"] is None
+    assert result["max_gap_seconds"] is None
+
+
+def test_summarize_inter_event_gaps_excludes_invalid_and_out_of_range():
+    timestamps = pd.Series(
+        [10, None, -1, 1.5, "123", True, math.inf, MAX_TIMESTAMP + 1, 20],
+        dtype="object",
+    )
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 2
+    assert result["n_gaps"] == 1
+    assert result["min_gap_seconds"] == 10
+    assert result["max_gap_seconds"] == 10
+
+
+def test_summarize_inter_event_gaps_input_not_modified():
+    original = pd.Series([20, 10, 15], dtype="int64")
+    before = original.copy()
+
+    summarize_inter_event_gaps(original)
+
+    pd.testing.assert_series_equal(original, before)
+
+
+def test_summarize_inter_event_gaps_deterministic():
+    timestamps = pd.Series([10, 20, 30, 35], dtype="int64")
+
+    first = summarize_inter_event_gaps(timestamps)
+    second = summarize_inter_event_gaps(timestamps)
+
+    assert first == second
+
+
+def test_summarize_inter_event_gaps_percentiles():
+    timestamps = pd.Series([0, 10, 20, 30, 40], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_gaps"] == 4
+    assert result["min_gap_seconds"] == 10
+    assert result["median_gap_seconds"] == 10.0
+    assert result["mean_gap_seconds"] == 10.0
+    assert result["p90_gap_seconds"] == 10.0
+    assert result["p95_gap_seconds"] == 10.0
+    assert result["max_gap_seconds"] == 10
+
+
+def test_summarize_inter_event_gaps_count_reconciliation():
+    timestamps = pd.Series([1, 2, 2, 5], dtype="int64")
+
+    result = summarize_inter_event_gaps(timestamps)
+
+    assert result["n_eligible"] == 4
+    assert result["n_gaps"] == result["n_eligible"] - 1
+    assert result["n_zero_gaps"] <= result["n_gaps"]
+    assert result["zero_gap_share"] == pytest.approx(result["n_zero_gaps"] / result["n_gaps"])
+
+
+def test_summarize_inter_event_gaps_preserves_increment1_and_2_behavior():
     timestamps = pd.Series([1494028800, None, -1, 1.5, "123", True, math.inf])
 
     result = summarize_timestamps(timestamps)

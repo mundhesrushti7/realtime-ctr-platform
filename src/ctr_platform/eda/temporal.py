@@ -332,3 +332,47 @@ def summarize_hourly_series(timestamps: pd.Series) -> dict[str, Any]:
         "reason": None,
         "buckets": buckets,
     }
+
+
+def summarize_inter_event_gaps(timestamps: pd.Series) -> dict[str, Any]:
+    """Summarize gaps between consecutive eligible impression timestamps.
+
+    Only valid, in-range timestamps are included. Eligible timestamps are
+    sorted numerically before gap calculation. The input series is not
+    modified.
+    """
+    eligible = sorted(_eligible_timestamps(timestamps))
+    n_eligible = len(eligible)
+
+    if n_eligible < 2:
+        return {
+            "n_eligible": n_eligible,
+            "n_gaps": 0,
+            "n_zero_gaps": 0,
+            "zero_gap_share": None,
+            "min_gap_seconds": None,
+            "median_gap_seconds": None,
+            "mean_gap_seconds": None,
+            "p90_gap_seconds": None,
+            "p95_gap_seconds": None,
+            "max_gap_seconds": None,
+        }
+
+    gaps = [eligible[index + 1] - eligible[index] for index in range(n_eligible - 1)]
+    gap_series = pd.Series(gaps, dtype="int64")
+
+    n_gaps = len(gaps)
+    n_zero_gaps = int(sum(1 for gap in gaps if gap == 0))
+
+    return {
+        "n_eligible": n_eligible,
+        "n_gaps": n_gaps,
+        "n_zero_gaps": n_zero_gaps,
+        "zero_gap_share": float(n_zero_gaps / n_gaps),
+        "min_gap_seconds": int(min(gaps)),
+        "median_gap_seconds": float(gap_series.median()),
+        "mean_gap_seconds": float(gap_series.mean()),
+        "p90_gap_seconds": float(gap_series.quantile(0.90)),
+        "p95_gap_seconds": float(gap_series.quantile(0.95)),
+        "max_gap_seconds": int(max(gaps)),
+    }
