@@ -21,6 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ctr_platform.data.temporal import compute_temporal_delta
+
 
 class SyntheticCTRDatasetGenerator:
     """Generate synthetic CTR dataset with realistic statistical patterns.
@@ -39,6 +41,8 @@ class SyntheticCTRDatasetGenerator:
         n_ads: Number of unique ads (adgroups)
         target_ctr: Target overall click-through rate (default 0.05)
         random_seed: Random seed for reproducibility (default 42)
+        enable_temporal_effects: Whether to include temporal effects in click
+            probabilities (default False)
     """
 
     def __init__(
@@ -48,6 +52,7 @@ class SyntheticCTRDatasetGenerator:
         n_ads: int = 5_000,
         target_ctr: float = 0.05,
         random_seed: int = 42,
+        enable_temporal_effects: bool = False,
     ):
         """Initialize synthetic dataset generator.
 
@@ -57,6 +62,8 @@ class SyntheticCTRDatasetGenerator:
             n_ads: Number of unique ads (adgroups)
             target_ctr: Target overall CTR (0.0 to 1.0)
             random_seed: Random seed for reproducibility
+            enable_temporal_effects: Whether to include temporal effects in click
+                probabilities (default False)
 
         Raises:
             ValueError: If parameters are invalid
@@ -75,6 +82,7 @@ class SyntheticCTRDatasetGenerator:
         self.n_ads = n_ads
         self.target_ctr = target_ctr
         self.random_seed = random_seed
+        self.enable_temporal_effects = enable_temporal_effects
 
         # Initialize random state
         self.rng = np.random.default_rng(random_seed)
@@ -262,8 +270,15 @@ class SyntheticCTRDatasetGenerator:
         impression_df = impression_df.merge(users, on="userid", how="left")
         impression_df = impression_df.merge(ads, on="adgroup_id", how="left")
 
+        # Compute optional temporal effect after feature merges
+        temporal_delta = None
+        if self.enable_temporal_effects:
+            temporal_delta = compute_temporal_delta(impression_df, ads)
+
         # Generate click labels
-        click_probs = self._compute_click_probabilities(impression_df)
+        click_probs = self._compute_click_probabilities(
+            impression_df, temporal_delta=temporal_delta
+        )
         clicks = self.rng.binomial(1, click_probs)
 
         # Create final impression table
@@ -367,25 +382,18 @@ class SyntheticCTRDatasetGenerator:
 
         return unix_timestamps.astype(int)
 
-    def _compute_click_probabilities(self, df: pd.DataFrame) -> np.ndarray:
-        """Compute click probabilities based on user and ad features.
+    def _compute_static_logits(self, df: pd.DataFrame) -> np.ndarray:
+        """Compute static click logits from user and ad features.
 
-        Click probability is influenced by:
-        - User demographics (age, shopping level, pvalue)
-        - Ad attributes (category, price)
-        - User-ad affinity (some combinations more likely)
-        - Random noise (not perfectly predictable)
-
-        The model is intentionally probabilistic to avoid trivial solutions.
-
-        A calibration step ensures the mean probability matches the target CTR
-        while preserving relative differences between impressions.
+        The static logit contains the base logit and the feature contributions.
+        It does not include random noise. This method consumes the category and
+        brand RNG draws in the existing order.
 
         Args:
             df: DataFrame with merged user and ad features
 
         Returns:
-            Array of click probabilities (0.0-1.0)
+            Array of static logits
         """
         n = len(df)
 
@@ -420,9 +428,20 @@ class SyntheticCTRDatasetGenerator:
         brand_effect = self.rng.normal(0, 0.2, size=df["brand"].max() + 1)
         logits += brand_effect[df["brand"].values]
 
-        # Add random noise (irreducible uncertainty)
-        logits += self.rng.normal(0, 0.5, size=n)
+        return logits
 
+    def _logits_to_probabilities(self, logits: np.ndarray) -> np.ndarray:
+        """Convert logits to calibrated click probabilities.
+
+        Applies sigmoid, pre-calibration clipping, empirical calibration, and
+        the final clip in the existing order.
+
+        Args:
+            logits: Array of click logits
+
+        Returns:
+            Array of click probabilities (0.0-1.0)
+        """
         # Convert logits to probabilities
         probs = 1 / (1 + np.exp(-logits))
 
@@ -444,6 +463,64 @@ class SyntheticCTRDatasetGenerator:
             probs = np.clip(probs, 0.001, 0.99)
 
         return probs
+
+    def _compute_click_probabilities(
+        self, df: pd.DataFrame, temporal_delta: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Compute click probabilities based on user and ad features.
+
+        Click probability is influenced by:
+        - User demographics (age, shopping level, pvalue)
+        - Ad attributes (category, price)
+        - User-ad affinity (some combinations more likely)
+        - Optional temporal effect (when temporal_delta is provided)
+        - Random noise (not perfectly predictable)
+
+        The model is intentionally probabilistic to avoid trivial solutions.
+
+        A calibration step ensures the mean probability matches the target CTR
+        while preserving relative differences between impressions.
+
+        Args:
+            df: DataFrame with merged user and ad features
+            temporal_delta: Optional temporal logit effect per impression row
+
+        Returns:
+            Array of click probabilities (0.0-1.0)
+
+        Raises:
+            ValueError: If temporal_delta is not one-dimensional, has an invalid
+                length, is not numeric, or contains non-finite values
+        """
+        delta_array = None
+        if temporal_delta is not None:
+            delta_array = np.asarray(temporal_delta)
+            if delta_array.ndim != 1:
+                raise ValueError(
+                    f"temporal_delta must be one-dimensional, got shape {delta_array.shape}"
+                )
+            if len(delta_array) != len(df):
+                raise ValueError(
+                    "temporal_delta length must match impression rows: "
+                    f"expected {len(df)}, got {len(delta_array)}"
+                )
+            if not (
+                np.issubdtype(delta_array.dtype, np.integer)
+                or np.issubdtype(delta_array.dtype, np.floating)
+            ):
+                raise ValueError(f"temporal_delta must be numeric, got dtype {delta_array.dtype}")
+            if not np.all(np.isfinite(delta_array)):
+                raise ValueError("temporal_delta must contain only finite values")
+
+        logits = self._compute_static_logits(df)
+
+        if delta_array is not None:
+            logits = logits + delta_array
+
+        # Add random noise (irreducible uncertainty)
+        logits += self.rng.normal(0, 0.5, size=len(df))
+
+        return self._logits_to_probabilities(logits)
 
     def _zipf_distribution(self, n: int, alpha: float = 1.5) -> np.ndarray:
         """Generate Zipf (power-law) distribution for sampling.
@@ -471,6 +548,7 @@ def generate_synthetic_dataset(
     n_ads: int = 5_000,
     target_ctr: float = 0.05,
     random_seed: int = 42,
+    enable_temporal_effects: bool = False,
 ) -> None:
     """Generate synthetic CTR dataset (convenience function).
 
@@ -481,6 +559,8 @@ def generate_synthetic_dataset(
         n_ads: Number of unique ads
         target_ctr: Target CTR (0.0-1.0)
         random_seed: Random seed for reproducibility
+        enable_temporal_effects: Whether to include temporal effects in click
+            probabilities (default False)
     """
     generator = SyntheticCTRDatasetGenerator(
         n_impressions=n_impressions,
@@ -488,6 +568,7 @@ def generate_synthetic_dataset(
         n_ads=n_ads,
         target_ctr=target_ctr,
         random_seed=random_seed,
+        enable_temporal_effects=enable_temporal_effects,
     )
 
     generator.generate(Path(output_dir))

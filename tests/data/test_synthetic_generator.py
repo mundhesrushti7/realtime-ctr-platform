@@ -10,6 +10,7 @@ Tests cover:
 7. Label validity
 """
 
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -670,7 +671,72 @@ def test_convenience_function(temp_output_dir):
 
 
 # ============================================================================
-# TEST 15: Dev-Sized Dataset (100K) - Slower Integration Test
+# TEST 15: Temporal Effects API
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_temporal_effects_disabled_by_default():
+    """Generator disables temporal effects by default."""
+    generator = SyntheticCTRDatasetGenerator()
+
+    assert generator.enable_temporal_effects is False
+
+
+@pytest.mark.unit
+def test_temporal_effects_option_is_stored():
+    """Generator stores an explicit temporal effects setting."""
+    generator = SyntheticCTRDatasetGenerator(enable_temporal_effects=True)
+
+    assert generator.enable_temporal_effects is True
+
+
+@pytest.mark.unit
+def test_existing_positional_arguments_remain_compatible():
+    """Existing positional constructor calls keep the same meaning."""
+    generator = SyntheticCTRDatasetGenerator(1000, 100, 50, 0.05, 42)
+
+    assert generator.n_impressions == 1000
+    assert generator.n_users == 100
+    assert generator.n_ads == 50
+    assert generator.target_ctr == 0.05
+    assert generator.random_seed == 42
+    assert generator.enable_temporal_effects is False
+
+
+@pytest.mark.unit
+def test_convenience_function_forwards_temporal_effects(monkeypatch, temp_output_dir):
+    """Convenience function forwards the temporal effects option."""
+    captured = {}
+
+    class FakeGenerator:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def generate(self, output_dir):
+            captured["output_dir"] = output_dir
+
+    monkeypatch.setattr(
+        "ctr_platform.data.synthetic_generator.SyntheticCTRDatasetGenerator",
+        FakeGenerator,
+    )
+
+    generate_synthetic_dataset(
+        output_dir=temp_output_dir,
+        n_impressions=500,
+        n_users=50,
+        n_ads=25,
+        target_ctr=0.05,
+        random_seed=999,
+        enable_temporal_effects=True,
+    )
+
+    assert captured["enable_temporal_effects"] is True
+    assert captured["output_dir"] == temp_output_dir
+
+
+# ============================================================================
+# TEST 16: Dev-Sized Dataset (100K) - Slower Integration Test
 # ============================================================================
 
 
@@ -698,7 +764,7 @@ def test_dev_dataset_generation(dev_generator, temp_output_dir):
 
 
 # ============================================================================
-# TEST 16: Row Count Validation
+# TEST 17: Row Count Validation
 # ============================================================================
 
 
@@ -714,3 +780,415 @@ def test_exact_row_counts(small_generator, temp_output_dir):
     assert len(impressions) == small_generator.n_impressions
     assert len(users) == small_generator.n_users
     assert len(ads) == small_generator.n_ads
+
+
+# ============================================================================
+# TEST 18: Static Probability Refactoring Regression
+# ============================================================================
+
+
+def _fixed_feature_frame() -> pd.DataFrame:
+    """Fixed input frame for static logit and probability regression tests."""
+    return pd.DataFrame(
+        {
+            "age_level": [1, 5, 10, 3, 7],
+            "shopping_level": [1, 2, 3, 2, 1],
+            "pvalue_level": [1, 2, 3, 2, 1],
+            "price": [10, 100, 1000, 500, 10000],
+            "cate_id": [0, 1, 2, 1, 0],
+            "brand": [0, 2, 1, 0, 2],
+        }
+    )
+
+
+@pytest.mark.unit
+def test_static_logits_match_pre_refactoring_values() -> None:
+    """Static logits stay identical to the pre-refactoring implementation."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000, n_users=100, n_ads=50, target_ctr=0.05, random_seed=42
+    )
+    generator.rng = np.random.default_rng(123)
+
+    logits = generator._compute_static_logits(_fixed_feature_frame())
+
+    expected = np.array(
+        [
+            -3.8394595550039465,
+            -2.7198783197236067,
+            -2.5132661767147386,
+            -3.2968013109972554,
+            -4.585342699414649,
+        ]
+    )
+    np.testing.assert_allclose(logits, expected, rtol=0.0, atol=1e-15)
+
+
+@pytest.mark.unit
+def test_static_click_probabilities_match_pre_refactoring_values() -> None:
+    """Static click probabilities stay identical to the pre-refactoring code."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000, n_users=100, n_ads=50, target_ctr=0.05, random_seed=42
+    )
+    generator.rng = np.random.default_rng(123)
+
+    probs = generator._compute_click_probabilities(_fixed_feature_frame())
+
+    expected = np.array(
+        [
+            0.0191843073400295,
+            0.09904215279071958,
+            0.08055049797394198,
+            0.03802727143482616,
+            0.013195770460482783,
+        ]
+    )
+    np.testing.assert_allclose(probs, expected, rtol=0.0, atol=1e-15)
+
+
+@pytest.mark.unit
+def test_logit_to_probability_calibration_and_clipping_order() -> None:
+    """Sigmoid, pre-clip, calibration, and final clip stay in the same order."""
+    generator = SyntheticCTRDatasetGenerator(target_ctr=0.05)
+
+    probs = generator._logits_to_probabilities(np.array([-100.0, 0.0, 100.0]))
+    np.testing.assert_allclose(
+        probs,
+        np.array([0.001, 0.07492507492507494, 0.07492507492507494]),
+        rtol=0.0,
+        atol=1e-15,
+    )
+
+    generator = SyntheticCTRDatasetGenerator(target_ctr=0.05)
+    unchanged = generator._logits_to_probabilities(np.array([0.0, 0.0, 0.0]))
+    np.testing.assert_allclose(unchanged, np.array([0.05, 0.05, 0.05]), rtol=0.0, atol=1e-15)
+
+    generator = SyntheticCTRDatasetGenerator(target_ctr=0.9)
+    clipped = generator._logits_to_probabilities(np.array([-100.0, 100.0]))
+    np.testing.assert_allclose(
+        clipped,
+        np.array([0.003592814371257485, 0.99]),
+        rtol=0.0,
+        atol=1e-15,
+    )
+
+
+@pytest.mark.unit
+def test_fixed_seed_generation_matches_pre_refactoring_hashes(temp_output_dir):
+    """Fixed-seed output files stay byte-identical to the pre-refactoring code."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000, n_users=100, n_ads=50, target_ctr=0.05, random_seed=42
+    )
+    generator.generate(temp_output_dir)
+
+    expected_hashes = {
+        "raw_sample.csv": "d085126b616bec3a116fe4a5f942e84b9fa53dc55ac28b5f3ad749af96c0e9de",
+        "user_profile.csv": "09b28c0628a76c9fd86b65ed98acfb61bc91bbb3286a0a58dec050406078d54c",
+        "ad_feature.csv": "7b2cb0e303aae6251d51f37ebd34e204101f1ead5fb954cd0d2e8081a5a20afc",
+    }
+    for name, expected_hash in expected_hashes.items():
+        data = (temp_output_dir / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == expected_hash, name
+
+
+# ============================================================================
+# TEST 19: Temporal Effects Integration
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_temporal_delta_used_when_enabled(monkeypatch) -> None:
+    """Enabled temporal effects compute a delta and pass it to click probabilities."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+        enable_temporal_effects=True,
+    )
+    users = generator._generate_users()
+    ads = generator._generate_ads()
+
+    expected_delta = np.linspace(-0.1, 0.1, generator.n_impressions)
+    monkeypatch.setattr(
+        "ctr_platform.data.synthetic_generator.compute_temporal_delta",
+        lambda impressions, ad_lookup: expected_delta.copy(),
+    )
+
+    captured = {}
+    original = generator._compute_click_probabilities
+
+    def spy(df, temporal_delta=None):
+        captured["temporal_delta"] = temporal_delta
+        return original(df, temporal_delta=temporal_delta)
+
+    monkeypatch.setattr(generator, "_compute_click_probabilities", spy)
+
+    result = generator._generate_impressions(users, ads)
+
+    assert captured["temporal_delta"] is not None
+    np.testing.assert_array_equal(captured["temporal_delta"], expected_delta)
+    assert set(result.columns) == {"userid", "timestamp", "adgroup_id", "clk", "nonclk"}
+
+
+@pytest.mark.unit
+def test_temporal_delta_skipped_when_disabled(monkeypatch) -> None:
+    """Disabled temporal effects do not call compute_temporal_delta."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+    )
+    users = generator._generate_users()
+    ads = generator._generate_ads()
+
+    def fail_if_called(impressions, ad_lookup):
+        raise AssertionError("compute_temporal_delta must not be called when disabled")
+
+    monkeypatch.setattr(
+        "ctr_platform.data.synthetic_generator.compute_temporal_delta",
+        fail_if_called,
+    )
+
+    captured = {}
+    original = generator._compute_click_probabilities
+
+    def spy(df, temporal_delta=None):
+        captured["temporal_delta"] = temporal_delta
+        return original(df, temporal_delta=temporal_delta)
+
+    monkeypatch.setattr(generator, "_compute_click_probabilities", spy)
+
+    generator._generate_impressions(users, ads)
+
+    assert captured["temporal_delta"] is None
+
+
+@pytest.mark.unit
+def test_temporal_delta_added_before_noise_and_sigmoid(monkeypatch) -> None:
+    """Delta is added to static logits before noise and probability conversion."""
+    generator = SyntheticCTRDatasetGenerator(n_impressions=1000, n_users=100, n_ads=50)
+    df = _fixed_feature_frame()
+    delta = np.array([0.1, 0.2, 0.3, 0.4, 0.5])
+    noise = np.array([0.01, 0.02, 0.03, 0.04, 0.05])
+    events = []
+
+    def fake_static_logits(frame):
+        events.append("static")
+        return np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+
+    class FakeRng:
+        def normal(self, loc, scale, size):
+            events.append("noise")
+            assert loc == 0
+            assert scale == 0.5
+            assert size == len(df)
+            return noise.copy()
+
+    def fake_convert(logits):
+        events.append("convert")
+        captured_logits.append(logits.copy())
+        return logits
+
+    captured_logits = []
+    monkeypatch.setattr(generator, "_compute_static_logits", fake_static_logits)
+    monkeypatch.setattr(generator, "_logits_to_probabilities", fake_convert)
+    generator.rng = FakeRng()
+
+    result = generator._compute_click_probabilities(df, temporal_delta=delta)
+
+    assert events == ["static", "noise", "convert"]
+    expected = np.array([1.0, 2.0, 3.0, 4.0, 5.0]) + delta + noise
+    np.testing.assert_allclose(captured_logits[0], expected, rtol=0.0, atol=1e-15)
+    np.testing.assert_allclose(result, expected, rtol=0.0, atol=1e-15)
+
+
+@pytest.mark.unit
+def test_temporal_delta_invalid_length_rejected() -> None:
+    """A temporal_delta with a shorter or longer row count raises ValueError."""
+    generator = SyntheticCTRDatasetGenerator(n_impressions=1000, n_users=100, n_ads=50)
+    df = _fixed_feature_frame()
+
+    with pytest.raises(
+        ValueError,
+        match="temporal_delta length must match impression rows: expected 5, got 4",
+    ):
+        generator._compute_click_probabilities(df, temporal_delta=np.zeros(len(df) - 1))
+
+    with pytest.raises(
+        ValueError,
+        match="temporal_delta length must match impression rows: expected 5, got 6",
+    ):
+        generator._compute_click_probabilities(df, temporal_delta=np.zeros(len(df) + 1))
+
+
+@pytest.mark.unit
+def test_temporal_delta_must_be_one_dimensional() -> None:
+    """A two-dimensional temporal_delta raises ValueError."""
+    generator = SyntheticCTRDatasetGenerator(n_impressions=1000, n_users=100, n_ads=50)
+    df = _fixed_feature_frame()
+
+    with pytest.raises(ValueError, match="temporal_delta must be one-dimensional"):
+        generator._compute_click_probabilities(df, temporal_delta=np.zeros((len(df), 1)))
+
+
+@pytest.mark.unit
+def test_temporal_delta_must_be_numeric() -> None:
+    """A non-numeric temporal_delta raises ValueError."""
+    generator = SyntheticCTRDatasetGenerator(n_impressions=1000, n_users=100, n_ads=50)
+    df = _fixed_feature_frame()
+
+    with pytest.raises(ValueError, match="temporal_delta must be numeric"):
+        generator._compute_click_probabilities(df, temporal_delta=np.array(["0.1"] * len(df)))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_value", [np.nan, np.inf, -np.inf])
+def test_temporal_delta_must_be_finite(bad_value) -> None:
+    """A temporal_delta with NaN or infinite values raises ValueError."""
+    generator = SyntheticCTRDatasetGenerator(n_impressions=1000, n_users=100, n_ads=50)
+    df = _fixed_feature_frame()
+    delta = np.zeros(len(df))
+    delta[2] = bad_value
+
+    with pytest.raises(ValueError, match="temporal_delta must contain only finite values"):
+        generator._compute_click_probabilities(df, temporal_delta=delta)
+
+
+@pytest.mark.unit
+def test_temporal_enabled_same_seed_reproducible(temp_output_dir) -> None:
+    """Temporal-enabled generation is reproducible with the same seed."""
+    seed = 12345
+    dir1 = temp_output_dir / "temporal_run1"
+    dir2 = temp_output_dir / "temporal_run2"
+    dir1.mkdir()
+    dir2.mkdir()
+
+    gen1 = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=seed,
+        enable_temporal_effects=True,
+    )
+    gen2 = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=seed,
+        enable_temporal_effects=True,
+    )
+    gen1.generate(dir1)
+    gen2.generate(dir2)
+
+    for name in ("raw_sample.csv", "user_profile.csv", "ad_feature.csv"):
+        df1 = pd.read_csv(dir1 / name)
+        df2 = pd.read_csv(dir2 / name)
+        pd.testing.assert_frame_equal(df1, df2, check_dtype=False)
+
+
+@pytest.mark.unit
+def test_temporal_enabled_changes_click_labels_with_same_seed(temp_output_dir) -> None:
+    """Same-seed temporal generation changes some labels but no non-label columns."""
+    static_dir = temp_output_dir / "static_labels"
+    temporal_dir = temp_output_dir / "temporal_labels"
+    static_dir.mkdir()
+    temporal_dir.mkdir()
+
+    static_gen = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+    )
+    temporal_gen = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+        enable_temporal_effects=True,
+    )
+    static_gen.generate(static_dir)
+    temporal_gen.generate(temporal_dir)
+
+    static_imp = pd.read_csv(static_dir / "raw_sample.csv")
+    temporal_imp = pd.read_csv(temporal_dir / "raw_sample.csv")
+
+    pd.testing.assert_frame_equal(
+        static_imp[["userid", "timestamp", "adgroup_id"]],
+        temporal_imp[["userid", "timestamp", "adgroup_id"]],
+        check_dtype=False,
+    )
+    assert int((static_imp["clk"] != temporal_imp["clk"]).sum()) == 2
+
+
+@pytest.mark.unit
+def test_temporal_enabled_preserves_rng_order_for_non_label_columns(temp_output_dir) -> None:
+    """Enabling temporal effects keeps RNG order, so non-label columns match static."""
+    static_dir = temp_output_dir / "static"
+    temporal_dir = temp_output_dir / "temporal"
+    static_dir.mkdir()
+    temporal_dir.mkdir()
+
+    static_gen = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+    )
+    temporal_gen = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+        enable_temporal_effects=True,
+    )
+    static_gen.generate(static_dir)
+    temporal_gen.generate(temporal_dir)
+
+    for name in ("user_profile.csv", "ad_feature.csv"):
+        static_df = pd.read_csv(static_dir / name)
+        temporal_df = pd.read_csv(temporal_dir / name)
+        pd.testing.assert_frame_equal(static_df, temporal_df, check_dtype=False)
+
+    static_imp = pd.read_csv(static_dir / "raw_sample.csv")
+    temporal_imp = pd.read_csv(temporal_dir / "raw_sample.csv")
+    pd.testing.assert_frame_equal(
+        static_imp[["userid", "timestamp", "adgroup_id"]],
+        temporal_imp[["userid", "timestamp", "adgroup_id"]],
+        check_dtype=False,
+    )
+
+
+@pytest.mark.unit
+def test_temporal_delta_input_has_no_click_labels(monkeypatch) -> None:
+    """Temporal delta calculation receives no click-label columns."""
+    generator = SyntheticCTRDatasetGenerator(
+        n_impressions=1000,
+        n_users=100,
+        n_ads=50,
+        random_seed=42,
+        enable_temporal_effects=True,
+    )
+    users = generator._generate_users()
+    ads = generator._generate_ads()
+
+    captured = {}
+
+    def spy(impressions, ad_lookup):
+        captured["impressions"] = impressions.copy()
+        captured["ads"] = ad_lookup
+        return np.zeros(len(impressions))
+
+    monkeypatch.setattr(
+        "ctr_platform.data.synthetic_generator.compute_temporal_delta",
+        spy,
+    )
+
+    generator._generate_impressions(users, ads)
+
+    columns = set(captured["impressions"].columns)
+    assert "clk" not in columns
+    assert "nonclk" not in columns
+    assert {"userid", "adgroup_id", "timestamp"}.issubset(columns)
+    assert len(captured["impressions"]) == generator.n_impressions

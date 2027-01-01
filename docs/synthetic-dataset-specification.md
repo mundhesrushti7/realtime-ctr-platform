@@ -1,18 +1,20 @@
 # Synthetic CTR Dataset Specification
 
 **Purpose**: Controlled, reproducible dataset for development and testing
-**Version**: 1.1 (documentation corrections applied)
-**Date**: December 31, 2026
-**Status**: Historical Stage 1.2 specification (static baseline) — updated after the Stage 1.2D documentation audit
+**Version**: 1.2 (Stage 2.5 documentation update)
+**Date**: January 1, 2027
+**Status**: Historical Stage 1.2 static baseline specification — updated for Stage 2.5 references
 
-> **Document status**: This document describes the Stage 1.2 synthetic CTR dataset
-> and the baseline generator in `src/ctr_platform/data/synthetic_generator.py`.
-> The generator behavior and the 100K development dataset remain the Stage 1.2
-> baseline. Stage 1.2D added tests for timestamp boundaries and CTR calibration;
-> it did not add CTR calibration to the generator (calibration was already in
-> commit `d794074`). Stage 2.5 temporal click-probability work is separate and is
-> not described here; it will use separate dataset variants and does not change
-> this static baseline.
+> **Document status**: This document describes the Stage 1.2 static synthetic CTR
+> dataset and the default baseline generator behavior in
+> `src/ctr_platform/data/synthetic_generator.py`. The static generator behavior,
+> schema, and the 100K development dataset remain unchanged. Stage 1.2D added
+> tests for timestamp boundaries and CTR calibration; it did not add CTR
+> calibration to the generator (calibration was already in commit `d794074`).
+> Stage 2.5 temporal click-probability generation is now implemented as an
+> optional, default-off variant. It does not change this static baseline. See
+> `docs/stage-2.5-temporal-effects-specification.md` for the temporal-enabled
+> variant, its formula, CLI flag, output directory, and tests.
 
 **Key facts for the current 100K baseline dataset** (verified from
 `data/raw/synthetic/` on December 31, 2026):
@@ -52,11 +54,19 @@ meaningful patterns.
 
 **What the Generator Does NOT Produce**:
 
-- Temporal aggregation features (10s/1m/5m/1h click counts, CTRs, recency)
-- These features are computed by the **feature engineering pipeline** (future
-  stages)
+- Temporal aggregation feature columns (10s/1m/5m/1h counts, CTRs, recency)
+- These features are computed by the **feature engineering pipeline**
 - The generator provides the raw data foundation with correct temporal
-  properties
+  properties in both static and temporal-enabled variants
+
+**Static and Temporal-Enabled Variants**:
+
+- The default static baseline uses the click model in Section 4.4 and does not
+  compute a temporal delta.
+- The optional temporal-enabled variant adds a historical exposure delta to
+  click logits before noise and probability conversion. It keeps the same files
+  and schema and does not add feature columns. See
+  `docs/stage-2.5-temporal-effects-specification.md`.
 
 ---
 
@@ -283,9 +293,17 @@ base_logit = log(target_ctr / (1 - target_ctr))
 
 Calibration preserves relative ranking and rescales the mean predicted
 probability toward `target_ctr`. Calibration was present in the original
-committed generator (`d794074`). The uncommitted Stage 2.5 Step 2 refactor only
-moved the calibration into `_logits_to_probabilities`; it does not change the
-math or the order of operations.
+committed generator (`d794074`). The Stage 2.5 integration kept the calibration
+math and order of operations unchanged; it also keeps the calibration code in
+`_logits_to_probabilities`.
+
+**Temporal-Enabled Variant**: The formula above describes the default static
+baseline. When `enable_temporal_effects=True`, the generator computes a
+historical exposure delta and adds it to the static logits before random noise
+and sigmoid conversion. The static feature effects, noise, calibration, and
+clipping order stay the same. See
+`docs/stage-2.5-temporal-effects-specification.md` for the exact formula,
+constants, validation, and integration order.
 
 **Result**: Click labels are probabilistic (not deterministic), requiring
 machine learning models to identify patterns. The mean predicted probability is
@@ -355,7 +373,18 @@ in its own features.
 # - Excludes: t=1000 (current impression)
 ```
 
-### 5.3 Label Availability
+### 5.3 Stage 2.5 Temporal-Enabled Click Probabilities
+
+The optional Stage 2.5 variant uses the same raw impression schema and adds a
+temporal effect to click-probability generation only. It counts historical
+impression exposures for user, ad, and category in half-open windows ending at
+the current timestamp. The calculation reads no click labels, excludes
+same-timestamp and future impressions, and adds the result to static logits
+before noise and sigmoid conversion. It does not add temporal feature columns
+to `raw_sample.csv`. See
+`docs/stage-2.5-temporal-effects-specification.md`.
+
+### 5.4 Label Availability
 
 **Primary Experiments**:
 
@@ -407,8 +436,11 @@ gen2.generate("output2/")
 # output1/ == output2/ (all files identical)
 ```
 
-The current worktree has fixed-seed hash regression tests in
-`tests/data/test_synthetic_generator.py` (uncommitted Stage 2.5 Step 2).
+Fixed-seed hash regression tests in `tests/data/test_synthetic_generator.py`
+protect the static baseline. Temporal-enabled generation is also tested for
+same-seed reproducibility, non-label invariance, and RNG order preservation;
+see `docs/stage-2.5-temporal-effects-specification.md` for exact tested
+configurations and limits.
 
 ### 6.2 Configuration Options
 
@@ -421,6 +453,7 @@ All generation parameters are configurable:
 | `n_ads` | int | 5,000 | Number of unique ads |
 | `target_ctr` | float | 0.05 | Target CTR (0.0–1.0) |
 | `random_seed` | int | 42 | Random seed |
+| `enable_temporal_effects` | bool | False | Add the optional temporal logit delta |
 
 **Validation**: Constructor validates all parameters and raises `ValueError` for
 invalid inputs.
@@ -440,10 +473,13 @@ behavior.
    - Real users have complex, evolving preferences
    - Synthetic users follow fixed probabilistic rules
    - No learning, fatigue, or context switching
-2. **No Temporal Evolution**:
-   - User preferences constant over 8 days
-   - Ad performance constant over time
-   - No trends, seasonality, or campaign optimization
+2. **No Temporal Evolution in the Static Baseline**:
+   - This limitation describes the static baseline only.
+   - Static-baseline user preferences and ad performance are constant over
+     8 days.
+   - The optional Stage 2.5 temporal-enabled variant adds a historical exposure
+     effect to click logits, but it still does not model trends, seasonality,
+     campaign optimization, learning, fatigue, or rich preference evolution.
 3. **Statistical Simplifications**:
    - Power-law distributions are approximations
    - Feature effects are linear/quadratic (real effects complex)
@@ -501,6 +537,9 @@ python scripts/generate_synthetic_dataset.py --seed 123
 
 # Custom output directory
 python scripts/generate_synthetic_dataset.py --output data/raw/synthetic_v2
+
+# Temporal-enabled variant (default output: data/raw/synthetic_temporal/)
+python scripts/generate_synthetic_dataset.py --enable-temporal-effects
 ```
 
 **Using Python API**:
@@ -551,10 +590,17 @@ python scripts/generate_synthetic_dataset.py \
     --seed 999
 ```
 
-### 8.4 CLI Size Options
+### 8.4 CLI Options and Output Defaults
 
 The CLI accepts `--size dev|full|custom`, plus `--impressions`, `--users`,
-`--ads`, `--ctr`, `--seed`, and `--output`.
+`--ads`, `--ctr`, `--seed`, `--output`, and `--enable-temporal-effects`.
+
+Output defaults:
+
+- Static baseline without `--output`: `data/raw/synthetic/`
+- Temporal-enabled without `--output`: `data/raw/synthetic_temporal/`
+- Explicit `--output DIR`: always uses `DIR`, regardless of the temporal flag.
+- Both modes write `raw_sample.csv`, `user_profile.csv`, and `ad_feature.csv`.
 
 - Default `--size dev`: 100,000 impressions, 10,000 users, 5,000 ads.
 - `--size full`: 1,000,000 impressions, 50,000 users, 20,000 ads.
@@ -573,16 +619,19 @@ The CLI accepts `--size dev|full|custom`, plus `--impressions`, `--users`,
 ### 9.1 Automated Test Suite
 
 **Locations and current test counts** (verified by test collection on
-December 31, 2026; the total includes uncommitted Stage 2.5 Step 1 and Step 2
-worktree changes):
+January 1, 2027):
 
-- `tests/data/test_synthetic_generator.py`: 38 tests (34 baseline tests from
-  commit `d794074` plus 4 uncommitted Stage 2.5 Step 2 regression tests)
+- `tests/data/test_synthetic_generator.py`: 55 tests (34 baseline tests, 4 Stage
+  2.5 API tests, 13 temporal integration tests, and 4 static regression tests)
+- `tests/data/test_temporal.py`: 25 tests for the temporal delta calculation
+- `tests/test_generate_synthetic_dataset_cli.py`: 7 CLI tests
 - `tests/test_synthetic_generator.py`: 14 tests added in Stage 1.2D
   (timestamp boundaries, CTR calibration, data structure, reproducibility)
 - `tests/test_basic.py`: 3 tests
-- `tests/data/test_temporal.py`: 25 tests (uncommitted Stage 2.5 Step 1)
-- Full test collection in the current worktree: 234 tests
+- Full test collection in the current worktree: 258 tests
+
+See `docs/stage-2.5-temporal-effects-specification.md` for the detailed Stage
+2.5 test coverage list.
 
 **Coverage areas** (in `tests/data/test_synthetic_generator.py`):
 
@@ -713,12 +762,19 @@ baseline):
 - Project README: `README.md`
 - Criteo Dataset Feasibility: `docs/criteo-dataset-feasibility.md`
 - Alternative Dataset Research: `docs/alternative-dataset-research.md`
+- Stage 2.5 Temporal Effects Specification:
+  `docs/stage-2.5-temporal-effects-specification.md`
+- Level 2 Feature Engineering Contracts:
+  `docs/level2-feature-engineering.md`
 
 **Code**:
 
 - Generator: `src/ctr_platform/data/synthetic_generator.py`
+- Temporal Calculation: `src/ctr_platform/data/temporal.py`
 - CLI Script: `scripts/generate_synthetic_dataset.py`
 - Tests: `tests/data/test_synthetic_generator.py`,
+  `tests/data/test_temporal.py`,
+  `tests/test_generate_synthetic_dataset_cli.py`,
   `tests/test_synthetic_generator.py`
 
 **Research Question**:
@@ -728,7 +784,7 @@ baseline):
 
 ---
 
-**Document Version**: 1.1
-**Last Updated**: December 31, 2026
-**Status**: Historical Stage 1.2 specification (documentation corrected after the
-Stage 1.2D audit)
+**Document Version**: 1.2
+**Last Updated**: January 1, 2027
+**Status**: Historical Stage 1.2 static baseline specification (updated for
+Stage 2.5 references; static baseline unchanged)

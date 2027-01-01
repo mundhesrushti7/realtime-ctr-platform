@@ -5,11 +5,16 @@ Usage:
     python scripts/generate_synthetic_dataset.py --help
     python scripts/generate_synthetic_dataset.py --size dev
     python scripts/generate_synthetic_dataset.py --size full --seed 123
+    python scripts/generate_synthetic_dataset.py --enable-temporal-effects
 """
 
 import argparse
+from pathlib import Path
 
 from ctr_platform.data.synthetic_generator import generate_synthetic_dataset
+
+STATIC_DEFAULT_OUTPUT = "data/raw/synthetic"
+TEMPORAL_DEFAULT_OUTPUT = "data/raw/synthetic_temporal"
 
 
 def main():
@@ -30,6 +35,12 @@ Examples:
 
   # Different random seed
   python scripts/generate_synthetic_dataset.py --seed 123
+
+  # Generate temporal-enabled dataset in the temporal default directory
+  python scripts/generate_synthetic_dataset.py --enable-temporal-effects
+
+  # Generate temporal-enabled dataset in an explicit directory
+  python scripts/generate_synthetic_dataset.py --enable-temporal-effects --output data/raw/custom
         """,
     )
 
@@ -73,13 +84,37 @@ Examples:
     )
 
     parser.add_argument(
+        "--enable-temporal-effects",
+        action="store_true",
+        help="Enable temporal effects in click probabilities (default: disabled)",
+    )
+
+    parser.add_argument(
         "--output",
         type=str,
-        default="data/raw/synthetic",
-        help="Output directory (default: data/raw/synthetic)",
+        default=None,
+        help=(
+            f"Output directory (default: {STATIC_DEFAULT_OUTPUT}, or "
+            f"{TEMPORAL_DEFAULT_OUTPUT} with --enable-temporal-effects)"
+        ),
     )
 
     args = parser.parse_args()
+
+    # Select output directory without letting the temporal default overwrite static data
+    if args.output is None:
+        output_dir = (
+            TEMPORAL_DEFAULT_OUTPUT if args.enable_temporal_effects else STATIC_DEFAULT_OUTPUT
+        )
+    else:
+        output_dir = args.output
+
+    if (
+        args.output is None
+        and args.enable_temporal_effects
+        and Path(output_dir).resolve() == Path(STATIC_DEFAULT_OUTPUT).resolve()
+    ):
+        parser.error("temporal default output directory must differ from static default")
 
     # Determine configuration
     if args.impressions is not None:
@@ -121,17 +156,19 @@ Examples:
     print(f"  Ads: {n_ads:,}")
     print(f"  Target CTR: {args.ctr:.1%}")
     print(f"  Random seed: {args.seed}")
-    print(f"  Output: {args.output}")
+    print(f"  Temporal effects: {'enabled' if args.enable_temporal_effects else 'disabled'}")
+    print(f"  Output: {output_dir}")
     print("=" * 70)
     print()
 
     generate_synthetic_dataset(
-        output_dir=args.output,
+        output_dir=output_dir,
         n_impressions=n_impressions,
         n_users=n_users,
         n_ads=n_ads,
         target_ctr=args.ctr,
         random_seed=args.seed,
+        enable_temporal_effects=args.enable_temporal_effects,
     )
 
     print()

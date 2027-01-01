@@ -3,7 +3,10 @@
 This document defines the Stage 2.0 contracts: feature schema, time utilities,
 and chronological splits. This document also documents the Stage 2.1 static
 features, Stage 2.2 hourly features, Stage 2.3 real-time features, and the
-Stage 2.4 unified feature builder. The temporal generator remains future work.
+Stage 2.4 unified feature builder. Stage 2.5 adds an optional temporal-enabled
+synthetic data generator variant; see
+`docs/stage-2.5-temporal-effects-specification.md`. The Level 2 feature schema
+and builder contracts in this document do not change.
 
 ## 1. Feature schema contract
 
@@ -392,3 +395,18 @@ builders, builder call order with the original inputs, click-label invariance,
 no input mutation, deterministic repeated calls, invalid input error
 propagation, and `RuntimeError` on builder contract violations. All tests use
 full lookup fixtures with every column required by the static builder.
+
+## 8. Static and temporal-enabled synthetic data variants
+
+The generator has two variants:
+- Static baseline (default): `data/raw/synthetic/`; no temporal click effect.
+- Temporal-enabled (`--enable-temporal-effects` or
+  `enable_temporal_effects=True`): `data/raw/synthetic_temporal/` by CLI
+default; adds a historical exposure delta to click logits only.
+
+Both variants produce the same raw schema and the same feature inputs. The
+Level 2 feature builders read `userid`, `adgroup_id`, and `timestamp` and
+ignore click labels, so their contracts apply unchanged to both variants. The
+temporal-enabled generator does not add temporal feature columns to the raw
+data. See `docs/stage-2.5-temporal-effects-specification.md` for the temporal
+formula, constants, windows, output rules, and tests.
